@@ -15,7 +15,7 @@
 
 pkgname=nicotine-eve-git
 _pkgname=nicotine
-pkgver=0.6.0.r23.g2026b3a
+pkgver=0.6.0.r25.g4628932
 pkgrel=1
 pkgdesc='High-performance EVE Online multiboxing and client management tool (git)'
 arch=('x86_64')
