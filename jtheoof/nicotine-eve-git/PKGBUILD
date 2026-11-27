@@ -9,6 +9,9 @@
 # changes are not picked up):
 #   _branch=some-branch makepkg -si
 #   _repo=~/dev/github.com/isomerc/nicotine _branch=my-branch makepkg -si
+# Build a local working tree as-is, uncommitted changes included
+# (-f because the version doesn't change between edits):
+#   _local=~/dev/github.com/isomerc/nicotine makepkg -sif
 
 pkgname=nicotine-eve-git
 _pkgname=nicotine
@@ -39,38 +42,47 @@ provides=("nicotine-eve=${pkgver%%.r*}")
 # nicotine+ also ships /usr/bin/nicotine.
 conflicts=('nicotine-eve' 'nicotine+')
 
-: "${_repo:=https://github.com/jtheoof/nicotine.git}"
-: "${_branch:=master}"
-source=("$_pkgname::git+${_repo/#\//file:///}#branch=$_branch")
-sha256sums=('SKIP')
+if [[ -n $_local ]]; then
+  source=()
+  sha256sums=()
+else
+  : "${_repo:=https://github.com/jtheoof/nicotine.git}"
+  : "${_branch:=master}"
+  source=("$_pkgname::git+${_repo/#\//file:///}#branch=$_branch")
+  sha256sums=('SKIP')
+fi
+
+# Tree to build: the local working tree, or makepkg's clone.
+_tree() { cd "${_local:-$srcdir/$_pkgname}"; }
 
 pkgver() {
-  cd "$_pkgname"
-  git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  _tree
+  git describe --long --tags --abbrev=7 --dirty | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
 }
 
 prepare() {
-  cd "$_pkgname"
+  _tree
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$_pkgname"
+  _tree
   export RUSTUP_TOOLCHAIN=stable
-  export CARGO_TARGET_DIR=target
+  export CARGO_TARGET_DIR="$srcdir/target"
   cargo build --frozen --release --bin Nicotine
 }
 
 check() {
-  cd "$_pkgname"
+  _tree
   export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$srcdir/target"
   cargo test --frozen --bin Nicotine
 }
 
 package() {
-  cd "$_pkgname"
-  install -Dm755 target/release/Nicotine "$pkgdir/usr/bin/Nicotine"
+  _tree
+  install -Dm755 "$srcdir/target/release/Nicotine" "$pkgdir/usr/bin/Nicotine"
   ln -s Nicotine "$pkgdir/usr/bin/nicotine"
 
   install -Dm644 assets/nicotine.desktop -t "$pkgdir/usr/share/applications/"
