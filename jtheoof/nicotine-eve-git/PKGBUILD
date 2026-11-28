@@ -5,13 +5,12 @@
 # nicotine-eve AUR PKGBUILD.
 #
 #   makepkg -si
-# Build another branch, or a local checkout (commits only; uncommitted
-# changes are not picked up):
-#   _branch=some-branch makepkg -si
-#   _repo=~/dev/github.com/isomerc/nicotine _branch=my-branch makepkg -si
-# Build a local working tree as-is, uncommitted changes included
-# (-f because the version doesn't change between edits):
-#   _local=~/dev/github.com/isomerc/nicotine makepkg -sif
+# Build another branch, or commits from a local clone, by overriding the
+# whole source (uncommitted changes are never picked up). A different URL
+# needs its own name (e.g. nicotine-local::) so it doesn't collide with the
+# GitHub mirror makepkg keeps in ./nicotine:
+#   _source='nicotine::git+https://github.com/jtheoof/nicotine.git#branch=foo' makepkg -si
+#   _source="nicotine-local::git+file://$HOME/dev/github.com/isomerc/nicotine#branch=wip" makepkg -si
 
 pkgname=nicotine-eve-git
 _pkgname=nicotine
@@ -42,46 +41,37 @@ provides=("nicotine-eve=${pkgver%%.r*}")
 # nicotine+ also ships /usr/bin/nicotine.
 conflicts=('nicotine-eve' 'nicotine+')
 
-if [[ -n $_local ]]; then
-  source=()
-  sha256sums=()
-else
-  : "${_repo:=https://github.com/jtheoof/nicotine.git}"
-  : "${_branch:=master}"
-  source=("$_pkgname::git+${_repo/#\//file:///}#branch=$_branch")
-  sha256sums=('SKIP')
-fi
-
-# Tree to build: the local working tree, or makepkg's clone.
-_tree() { cd "${_local:-$srcdir/$_pkgname}"; }
+source=("${_source:-$_pkgname::git+https://github.com/jtheoof/nicotine.git#branch=master}")
+sha256sums=('SKIP')
+_src=${source[0]%%::*}  # checkout dir in $srcdir: the part before ::
 
 pkgver() {
-  _tree
-  git describe --long --tags --abbrev=7 --dirty | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  cd "$_src"
+  git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
 }
 
 prepare() {
-  _tree
+  cd "$_src"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  _tree
+  cd "$_src"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR="$srcdir/target"
   cargo build --frozen --release --bin Nicotine
 }
 
 check() {
-  _tree
+  cd "$_src"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR="$srcdir/target"
   cargo test --frozen --bin Nicotine
 }
 
 package() {
-  _tree
+  cd "$_src"
   install -Dm755 "$srcdir/target/release/Nicotine" "$pkgdir/usr/bin/Nicotine"
   ln -s Nicotine "$pkgdir/usr/bin/nicotine"
 
