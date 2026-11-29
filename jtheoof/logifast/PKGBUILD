@@ -12,7 +12,7 @@
 #   _repo=~/src/logifast makepkg -si
 
 pkgname=logifast
-pkgver=0.1.0.r147.g571df12
+pkgver=0.1.0.r157.g0a9c131
 pkgrel=1
 pkgdesc='Configure Logitech G devices (lighting, per-key RGB, DPI, report rate) over HID++, a Linux take on G HUB'
 arch=('x86_64')
