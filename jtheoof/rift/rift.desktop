@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RIFT Intel Fusion Tool
+Comment=Intel tool for EVE Online
+Exec=rift
+Icon=rift
+Categories=Game;
+StartupWMClass=dev-nohus-rift-MainKt
+Terminal=false

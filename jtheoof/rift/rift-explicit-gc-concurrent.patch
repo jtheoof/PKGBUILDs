@@ -1,0 +1,13 @@
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -185,6 +185,10 @@
+             jvmArgs("--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+             jvmArgs("-Djoal.openal.lib=system")
+         }
++        // Skiko calls System.gc() every 30 s while rendering over 33 fps, to
++        // free native Skia memory. Run those as concurrent G1 cycles instead
++        // of stop-the-world full GCs (~150 ms pauses).
++        jvmArgs("-XX:+ExplicitGCInvokesConcurrent")
+ 
+         nativeDistributions {
+             // Same runtime modules as the official Conveyor build.

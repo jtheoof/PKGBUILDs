@@ -1,0 +1,17 @@
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -187,7 +187,13 @@
+         }
+ 
+         nativeDistributions {
+-            modules("java.sql", "java.naming", "jdk.naming.dns")
++            // Same runtime modules as the official Conveyor build.
++            modules(
++                "java.datatransfer", "java.desktop", "java.logging", "java.management",
++                "java.naming", "java.prefs", "java.security.jgss", "java.security.sasl",
++                "java.sql", "java.transaction.xa", "java.xml", "jdk.accessibility",
++                "jdk.crypto.ec", "jdk.naming.dns", "jdk.unsupported",
++            )
+         }
+     }
+ }

@@ -1,0 +1,127 @@
+# Maintainer: Jeremy Attali <contact@jtheoof.me>
+#
+# RIFT Intel Fusion Tool, built from the source zip upstream publishes.
+#
+# RIFT is written and owned by Nohus (https://riftforeve.online). This is
+# an unofficial package, neither made nor endorsed by its author: report
+# packaging problems here, not upstream. The patches below are local
+# changes for personal builds and are not part of RIFT.
+#
+# The license allows compiling for personal use but forbids
+# redistribution, so this is never published to the pacman repository:
+# build it locally with `makepkg -si`.
+#
+# Source builds carry no telemetry: the PostHog client is stubbed out and
+# the Sentry and PostHog keys are empty (see gradle.properties).
+#
+# Upstream only publishes some source releases (6.2.0 at the time of
+# writing, while the binary is at 6.6.x); see rift-bin for the latest.
+#
+# Gradle and the JetBrains Runtime 25 SDK the build requires are
+# checksummed sources, kept inside $srcdir: nothing is written to
+# ~/.gradle and the system Java is not used. Gradle still needs network
+# access in build() to fetch the Maven dependencies.
+
+pkgname=rift
+pkgver=6.2.0
+pkgrel=2
+_gradlever=9.2.1
+_jbrver=25.0.5.0.3
+_jbrbuild=b700.17
+pkgdesc='Intel tool for EVE Online (built from source, no telemetry)'
+arch=('x86_64')
+url='https://riftforeve.online/'
+license=('LicenseRef-RIFT')
+# Native libraries the bundled runtime and Skia link against, plus
+# OpenAL, loaded at runtime: the app runs with -Djoal.openal.lib=system.
+depends=('alsa-lib'
+         'fontconfig'
+         'freetype2'
+         'glibc'
+         'hicolor-icon-theme'
+         'libglvnd'
+         'libstdc++'
+         'libx11'
+         'libxext'
+         'libxi'
+         'libxkbcommon'
+         'libxrender'
+         'libxtst'
+         'openal'
+         'wayland'
+         'zlib')
+optdepends=('libnotify: desktop notifications (notify-send)'
+            'wmctrl: find EVE windows for the overlay on X11'
+            'xorg-xprop: detect the focused EVE window on X11'
+            'xorg-xwayland: run through XWayland on Wayland sessions')
+provides=("$pkgname")
+conflicts=("$pkgname-bin")
+# Prebuilt JVM runtime from jlink: nothing useful to strip or split.
+options=('!strip' '!debug')
+source=("https://riftforeve.online/download/$pkgname-$pkgver-source.zip"
+        "https://services.gradle.org/distributions/gradle-$_gradlever-bin.zip"
+        "https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-$_jbrver-linux-x64-$_jbrbuild.tar.gz"
+        'rift-runtime-modules.patch'
+        'rift-map-redraw.patch'
+        'rift-explicit-gc-concurrent.patch'
+        'rift.desktop')
+sha256sums=('0ff84dda6f00836c8ef02bd8f0c9ad49d197aca6c28993a01bf77b5123ca3bfd'
+            '72f44c9f8ebcb1af43838f45ee5c4aa9c5444898b3468ab3f4af7b6076c5bc3f'
+            '9bbf428088cbe3d9e106770a35579af1088d36686d0f5f752745f89759443057'
+            '67321cbcd799815d92ab06735fd26b9fc9298d420f1372d3c82f404a20003cc0'
+            '899e89b49fee07e218e9521593344768c73518264d1217404b2c40ead5ae6d74'
+            '6e6835a4217b0dffeb07cbeb79f541edb2dfff73cf550efa8cd648490e21cdd9'
+            'e7fe055cc71b2e5aa6277f15ab49ba645e5675bcfb44a489222d6c3e29f427ea')
+
+_jbr="jbrsdk-$_jbrver-linux-x64-$_jbrbuild"
+
+prepare() {
+  cd "$pkgname-$pkgver-source"
+  patch -Np1 -i "$srcdir/rift-runtime-modules.patch"
+  # Stop the map window from repainting on every vsync while idle.
+  patch -Np1 -i "$srcdir/rift-map-redraw.patch"
+  patch -Np1 -i "$srcdir/rift-explicit-gc-concurrent.patch"
+}
+
+build() {
+  cd "$pkgname-$pkgver-source"
+  export JAVA_HOME="$srcdir/$_jbr"
+  export GRADLE_USER_HOME="$srcdir/gradle-home"
+  "$srcdir/gradle-$_gradlever/bin/gradle" \
+    --no-daemon \
+    --console=plain \
+    -Porg.gradle.java.installations.auto-detect=false \
+    -Porg.gradle.java.installations.auto-download=false \
+    -Porg.gradle.java.installations.paths="$JAVA_HOME" \
+    createDistributable
+}
+
+package() {
+  cd "$pkgname-$pkgver-source"
+
+  install -d "$pkgdir/usr/lib" "$pkgdir/usr/bin"
+  cp -a build/compose/binaries/main/app/rift "$pkgdir/usr/lib/rift"
+  ln -s /usr/lib/rift/bin/rift "$pkgdir/usr/bin/rift"
+
+  # Gradle ignores the Maven profiles the JavaCPP -platform artifacts
+  # (OpenCV, OpenBLAS) use to pick one platform, so natives for every OS
+  # end up here (~350 MB). Drop the ones that cannot load on x86_64 Linux,
+  # from disk and from the launcher's classpath, like the official build.
+  local app="$pkgdir/usr/lib/rift/lib/app" jar
+  local foreign='-(natives-)?(android|ios|macosx|windows|linux-(arm64|aarch64|armv6hf|ppc64le))-|^skiko-awt-runtime-(macos|windows)-'
+  while read -r jar; do
+    rm "$app/$jar"
+    sed -i "\|^app\.classpath=\$APPDIR/$jar\$|d" "$app/rift.cfg"
+  done < <(ls "$app" | grep -E -- "$foreign")
+
+  install -Dm644 "$srcdir/rift.desktop" "$pkgdir/usr/share/applications/dev.nohus.rift.desktop"
+  local size
+  for size in 32 44 64 128 150 256 512 1024; do
+    install -Dm644 "icon/Icon-$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/rift.png"
+  done
+
+  # The license is the header of every source file.
+  install -d "$pkgdir/usr/share/licenses/$pkgname"
+  sed -n '2,9s/^ \* \?//p' settings.gradle.kts > "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
