@@ -1,0 +1,244 @@
+diff --git a/docs/next/website/src/data/config-reference.json b/docs/next/website/src/data/config-reference.json
+index f06507c1..51e12d19 100644
+--- a/docs/next/website/src/data/config-reference.json
++++ b/docs/next/website/src/data/config-reference.json
+@@ -917,6 +917,12 @@
+           "default": "true",
+           "description": "Automatically copy text selected by mouse drag or double-click. When disabled, Ctrl+C or a host-forwarded Cmd+C copies and clears the retained selection."
+         },
++        {
++          "key": "ui.focus_follows_mouse",
++          "type": "boolean",
++          "default": "false",
++          "description": "Focus a pane when the mouse pointer moves into it, without clicking. Focus moves only on entering a different pane, and only in terminal mode."
++        },
+         {
+           "key": "ui.host_cursor",
+           "type": "enum",
+diff --git a/src/client/shell/config.rs b/src/client/shell/config.rs
+index 04a3ddb5..11bded35 100644
+--- a/src/client/shell/config.rs
++++ b/src/client/shell/config.rs
+@@ -130,6 +130,7 @@ impl ClientShellConfig {
+             toast_delay_seconds: config.ui.toast.delay_seconds,
+             toast_position: config.ui.toast.herdr.position,
+             copy_on_select: config.ui.copy_on_select,
++            focus_follows_mouse: config.ui.focus_follows_mouse,
+             clipboard_toast_enabled: config.ui.toast.clipboard.enabled,
+             clipboard_toast_position: config.ui.toast.clipboard.position,
+             theme_name: theme_runtime.manual_name.clone(),
+@@ -357,6 +358,7 @@ impl ClientShellConfig {
+                 self.toast_delay_seconds = ui.toast.delay_seconds;
+                 self.toast_position = ui.toast.herdr.position;
+                 self.copy_on_select = ui.copy_on_select;
++                self.focus_follows_mouse = ui.focus_follows_mouse;
+                 self.clipboard_toast_enabled = ui.toast.clipboard.enabled;
+                 self.clipboard_toast_position = ui.toast.clipboard.position;
+                 self.prompt_new_tab_name = ui.prompt_new_tab_name;
+diff --git a/src/client/shell/mouse.rs b/src/client/shell/mouse.rs
+index 8e873d68..fb1282b0 100644
+--- a/src/client/shell/mouse.rs
++++ b/src/client/shell/mouse.rs
+@@ -2299,6 +2299,7 @@ impl ClientShellState {
+             MouseEventKind::Up(MouseButton::Left | MouseButton::Middle)
+             | MouseEventKind::Drag(MouseButton::Left | MouseButton::Middle) => {}
+             MouseEventKind::Moved => {
++                self.focus_hovered_pane(point, outcome);
+                 if let Some(hit) = self
+                     .hits
+                     .panes
+@@ -2335,6 +2336,37 @@ impl ClientShellState {
+         }
+     }
+ 
++    /// With `ui.focus_follows_mouse`, focus the pane the pointer moves into.
++    /// Only crossing into a different pane moves focus, so a keyboard focus
++    /// change sticks while the pointer rests or jitters inside one pane.
++    fn focus_hovered_pane(&mut self, point: (u16, u16), outcome: &mut ClientShellInput) {
++        if !self.config.focus_follows_mouse {
++            return;
++        }
++        let hovered = self
++            .hits
++            .panes
++            .iter()
++            .find(|hit| super::contains(hit.inner_rect, point))
++            .map(|hit| hit.pane_id.as_str());
++        if hovered == self.hovered_pane_id.as_deref() {
++            return;
++        }
++        self.hovered_pane_id = hovered.map(str::to_owned);
++        let Some(pane_id) = self.hovered_pane_id.clone() else {
++            return;
++        };
++        if self.mode != ClientShellMode::Terminal
++            || self.focused_pane_id().as_deref() == Some(pane_id.as_str())
++        {
++            return;
++        }
++        self.push_endpoint_method(
++            crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget { pane_id }),
++            outcome,
++        );
++    }
++
+     fn pane_mouse_position(&self, hit: &PaneHit, mouse: MouseEvent) -> ClientMousePosition {
+         let cell = ClientMousePosition::Cell {
+             column: mouse.column.saturating_sub(hit.inner_rect.x),
+diff --git a/src/client/shell/state.rs b/src/client/shell/state.rs
+index 5a732920..92f2344d 100644
+--- a/src/client/shell/state.rs
++++ b/src/client/shell/state.rs
+@@ -30,6 +30,7 @@ pub(crate) struct ClientShellConfig {
+     pub(super) toast_delay_seconds: u64,
+     pub(super) toast_position: crate::config::ToastHerdrPosition,
+     pub(super) copy_on_select: bool,
++    pub(super) focus_follows_mouse: bool,
+     pub(super) clipboard_toast_enabled: bool,
+     pub(super) clipboard_toast_position: crate::config::ToastClipboardPosition,
+     pub(super) theme_name: String,
+@@ -920,6 +921,8 @@ pub(crate) struct ClientShellState {
+     pub(super) replaying_url_click: bool,
+     pub(super) selection: Option<crate::selection::Selection<String>>,
+     pub(super) last_pane_click: Option<ClientPaneClick>,
++    /// Pane under the pointer at the last motion event, for `ui.focus_follows_mouse`.
++    pub(super) hovered_pane_id: Option<String>,
+     pub(super) selection_autoscroll: Option<ClientSelectionAutoscroll>,
+     pub(super) selection_autoscroll_deadline: Option<std::time::Instant>,
+     pub(super) selection_highlight_clear_deadline: Option<std::time::Instant>,
+@@ -1088,6 +1091,7 @@ impl ClientShellState {
+             replaying_url_click: false,
+             selection: None,
+             last_pane_click: None,
++            hovered_pane_id: None,
+             selection_autoscroll: None,
+             selection_autoscroll_deadline: None,
+             selection_highlight_clear_deadline: None,
+diff --git a/src/client/shell/tests/mouse_selection.rs b/src/client/shell/tests/mouse_selection.rs
+index eced2347..1660ddcc 100644
+--- a/src/client/shell/tests/mouse_selection.rs
++++ b/src/client/shell/tests/mouse_selection.rs
+@@ -1230,3 +1230,68 @@ fn context_menu_keyboard_and_outside_click_are_client_owned() {
+     assert!(outside.repaint);
+     assert!(state.overlay.is_none());
+ }
++
++fn focus_follows_mouse_state(enabled: bool) -> (ClientShellState, PaneHit, PaneHit) {
++    let mut config = Config::default();
++    config.ui.focus_follows_mouse = enabled;
++    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
++    let mut two_panes = snapshot();
++    let mut other = two_panes.panes[0].clone();
++    other.pane_id = "pane_2".into();
++    other.focused = false;
++    two_panes.panes.push(other);
++    state.set_snapshot(Box::new(two_panes));
++    state.set_pane_surface(surface());
++    state.compose(106, 20).expect("pane frame");
++    let first = state.hits.panes[0].clone();
++    let mut second = first.clone();
++    second.pane_id = "pane_2".into();
++    second.inner_rect.x = first.inner_rect.x + first.inner_rect.width + 1;
++    state.hits.panes.push(second.clone());
++    (state, first, second)
++}
++
++fn hover_focus_requests(state: &mut ClientShellState, hit: &PaneHit, dx: u16) -> Vec<String> {
++    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
++        kind: MouseEventKind::Moved,
++        column: hit.inner_rect.x + dx,
++        row: hit.inner_rect.y,
++        modifiers: KeyModifiers::empty(),
++    })]);
++    outcome
++        .actions
++        .iter()
++        .filter_map(|action| match action {
++            ClientShellAction::Endpoint { request, .. } => match &request.method {
++                crate::api::schema::Method::PaneFocus(target) => Some(target.pane_id.clone()),
++                _ => None,
++            },
++            _ => None,
++        })
++        .collect()
++}
++
++#[test]
++fn focus_follows_mouse_focuses_a_pane_once_when_the_pointer_enters_it() {
++    let (mut state, first, second) = focus_follows_mouse_state(true);
++
++    assert!(hover_focus_requests(&mut state, &first, 0).is_empty());
++    assert_eq!(hover_focus_requests(&mut state, &second, 0), ["pane_2"]);
++    assert!(
++        hover_focus_requests(&mut state, &second, 1).is_empty(),
++        "motion inside the entered pane must not resend focus"
++    );
++
++    state.mode = ClientShellMode::Copy;
++    assert!(
++        hover_focus_requests(&mut state, &first, 0).is_empty(),
++        "hover must not move focus outside terminal mode"
++    );
++}
++
++#[test]
++fn focus_follows_mouse_is_off_by_default() {
++    let (mut state, _first, second) = focus_follows_mouse_state(false);
++
++    assert!(hover_focus_requests(&mut state, &second, 0).is_empty());
++}
+diff --git a/src/config/model.rs b/src/config/model.rs
+index 29802fd9..55f90053 100644
+--- a/src/config/model.rs
++++ b/src/config/model.rs
+@@ -952,6 +952,8 @@ pub struct UiConfig {
+     pub mouse_capture: bool,
+     /// Copy text selected with the mouse. Default: true.
+     pub copy_on_select: bool,
++    /// Focus a pane when the mouse pointer moves into it. Default: false.
++    pub focus_follows_mouse: bool,
+     /// Host cursor policy. Default: auto.
+     pub host_cursor: HostCursorModeConfig,
+     /// Modifier that lets right-click gestures pass through to pane apps. Empty disables it.
+@@ -1206,6 +1208,7 @@ impl Default for UiConfig {
+             mobile_width_threshold: DEFAULT_MOBILE_WIDTH_THRESHOLD,
+             mouse_capture: true,
+             copy_on_select: true,
++            focus_follows_mouse: false,
+             host_cursor: HostCursorModeConfig::Auto,
+             right_click_passthrough_modifier: RightClickPassthroughModifierConfig::default(),
+             redraw_on_focus_gained: true,
+@@ -1760,6 +1763,19 @@ copy_on_select = false
+         assert!(!config.ui.copy_on_select);
+     }
+ 
++    #[test]
++    fn focus_follows_mouse_default_off_and_parse() {
++        let default_config = Config::default();
++        assert!(!default_config.ui.focus_follows_mouse);
++
++        let toml = r#"
++[ui]
++focus_follows_mouse = true
++"#;
++        let config: Config = toml::from_str(toml).unwrap();
++        assert!(config.ui.focus_follows_mouse);
++    }
++
+     #[test]
+     fn right_click_passthrough_modifier_defaults_off_and_parses() {
+         let default_config = Config::default();
+diff --git a/src/main.rs b/src/main.rs
+index f97e7e2b..f4cfde89 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -264,6 +264,9 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
+ # or Cmd+C when the host forwards it, copies and clears it.
+ # copy_on_select = true
+ 
++# Focus a pane when the mouse pointer moves into it, without clicking.
++# focus_follows_mouse = false
++
+ # Host cursor policy: "auto", "native", or "drawn".
+ # "auto" draws Herdr's own cursor on native Windows builds and WSL to avoid ConPTY cursor flicker, and uses the native terminal cursor elsewhere.
+ # "native" always uses the outer terminal cursor. "drawn" always draws Herdr's cursor as terminal cell content.
