@@ -1,18 +1,20 @@
 # Maintainer: Jeremy Attali <contact@jtheoof.me>
 #
-# logifast built from git. For now the source is the local checkout
-# (commits only; uncommitted changes are not picked up); switch _repo to
-# the GitHub URL once it is published.
+# logifast built from the latest master on GitHub, over SSH (the repo is
+# private, so this needs your GitHub SSH key).
 #
 #   makepkg -si
 #   systemctl --user enable --now logifast.service
 #
-# Build another branch or checkout:
-#   _branch=some-branch makepkg -si
-#   _repo=~/src/logifast makepkg -si
+# Build another branch, or commits from a local clone, by overriding the
+# whole source (uncommitted changes are never picked up). A different URL
+# needs its own name (e.g. logifast-local::) so it doesn't collide with the
+# GitHub mirror makepkg keeps in ./logifast:
+#   _source='logifast::git+ssh://git@github.com/jtheoof/logifast.git#branch=foo' makepkg -si
+#   _source="logifast-local::git+file://$HOME/dev/github.com/jtheoof/logifast#branch=master" makepkg -fsi && systemctl --user restart logifast.service
 
 pkgname=logifast
-pkgver=0.1.0.r157.g0a9c131
+pkgver=0.1.0.r158.g36e4062
 pkgrel=1
 pkgdesc='Configure Logitech G devices (lighting, per-key RGB, DPI, report rate) over HID++, a Linux take on G HUB'
 arch=('x86_64')
@@ -26,13 +28,12 @@ optdepends=('wayland: logifast-gui on Wayland'
 makedepends=('cargo' 'git')
 install=logifast.install
 
-: "${_repo:=${HOME}/dev/github.com/jtheoof/logifast}"
-: "${_branch:=master}"
-source=("$pkgname::git+${_repo/#\//file:///}#branch=$_branch")
+source=("${_source:-$pkgname::git+ssh://git@github.com/jtheoof/logifast.git#branch=master}")
 sha256sums=('SKIP')
+_src=${source[0]%%::*}  # checkout dir in $srcdir: the part before ::
 
 pkgver() {
-  cd "$pkgname"
+  cd "$_src"
   # No release tags yet: Cargo version, commit count, short hash.
   local version
   version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -40,20 +41,20 @@ pkgver() {
 }
 
 prepare() {
-  cd "$pkgname"
+  cd "$_src"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$pkgname"
+  cd "$_src"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release
 }
 
 check() {
-  cd "$pkgname"
+  cd "$_src"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   # Unit tests only; nothing here talks to a device.
@@ -61,7 +62,7 @@ check() {
 }
 
 package() {
-  cd "$pkgname"
+  cd "$_src"
   install -Dm755 target/release/logifast "$pkgdir/usr/bin/logifast"
   install -Dm755 target/release/logifast-gui "$pkgdir/usr/bin/logifast-gui"
   install -Dm644 packaging/logifast.desktop -t "$pkgdir/usr/share/applications/"
