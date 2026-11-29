@@ -1,0 +1,59 @@
+# Maintainer: Jeremy Attali <contact@jtheoof.me>
+# Contributor: Marcus Johansson <polarn@gmail.com>
+#
+# RIFT Intel Fusion Tool, repackaged from the upstream Debian package.
+#
+# RIFT is written and owned by Nohus (https://riftforeve.online). This is
+# an unofficial package, neither made nor endorsed by its author: report
+# packaging problems here, not upstream.
+#
+# Closed source and not redistributable (see the EULA), so this is never
+# published to the pacman repository: build it locally with `makepkg -si`.
+#
+# Bump with ./update.sh, which checks the upstream apt repository's
+# signature against the pinned key before touching this file.
+
+_pkgname=rift
+pkgname=${_pkgname}-bin
+pkgver=6.6.1
+pkgrel=1
+pkgdesc='The RIFT Intel Fusion Tool, an intel tool for EVE Online'
+arch=('x86_64')
+url='https://riftforeve.online/'
+license=('LicenseRef-RIFT-EULA')
+# From the .deb's Depends, checked against the NEEDED entries of the
+# bundled launcher and JetBrains Runtime libraries. No java-runtime:
+# the JVM is bundled.
+depends=('alsa-lib'
+         'freetype2'
+         'glibc'
+         'hicolor-icon-theme'
+         'libgcc'
+         'libstdc++'
+         'libx11'
+         'libxext'
+         'libxi'
+         'libxrender'
+         'libxtst'
+         'wayland'
+         'zlib')
+optdepends=('xorg-xwayland: run through XWayland on Wayland sessions')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+# Prebuilt JVM bundle: nothing to strip, no debug info to split.
+options=('!strip' '!debug')
+source=("https://riftforeve.online/download/debian/${_pkgname}_${pkgver}_amd64.deb"
+        "${_pkgname}-eula-${pkgver}.txt::https://riftforeve.online/eula.txt")
+sha256sums=('b7bbdae7a2946fc2d432632c4c11c423db5c611a2c092545d11cf3c62b180990'
+            '09c5be76c6b0f3bb028734d07b3129fe2ab80d7f5cfb9c4846c882d6d512ae51')
+
+prepare() {
+  mkdir -p data
+  bsdtar -xf data.tar.xz -C data
+}
+
+package() {
+  # Only usr/: the .deb also drops an apt source and keyring under etc/apt.
+  cp -dr --no-preserve=ownership data/usr "$pkgdir/"
+  install -Dm644 "${_pkgname}-eula-${pkgver}.txt" "$pkgdir/usr/share/licenses/$pkgname/EULA"
+}
